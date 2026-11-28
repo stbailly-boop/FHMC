@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FHMC : statistiques des concerts &amp; du South Troopers Festival</title>
+<meta name="description" content="Statistiques interactives des groupes, salles, pays et années, et des groupes passés au South Troopers Festival.">
+<meta name="color-scheme" content="dark">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pirata+One&family=Archivo:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  theme: { extend: {
+    colors: { fire: '#ff5a1f', ember: '#ffb020', troop: '#a78bfa', bg: '#0a0a0d', panel: '#121217', panel2: '#17171e', line: '#25252e' },
+    fontFamily: { display: ['"Pirata One"', 'serif'], sans: ['Archivo', 'system-ui', 'sans-serif'] }
+  } }
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<style>
+  :root { --fire:#ff5a1f; --ember:#ffb020; --troop:#a78bfa; --cell:26px; }
+  html { scroll-behavior: smooth; }
+  body { background: radial-gradient(1200px 500px at 50% -150px, rgba(255,90,31,.12), transparent 70%), #0a0a0d; }
+  ::selection { background: rgba(255,90,31,.45); }
+  .scroll-thin::-webkit-scrollbar { height: 8px; width: 8px; }
+  .scroll-thin::-webkit-scrollbar-thumb { background: #2f2f3a; border-radius: 8px; }
+  .scroll-thin { scrollbar-width: thin; scrollbar-color: #2f2f3a transparent; }
+
+  /* Onglets */
+  .tab { position: relative; padding: .85rem .9rem; white-space: nowrap; color: #a1a1aa; font-weight: 600; font-size: .9rem; transition: color .15s; }
+  .tab:hover { color: #fff; }
+  .tab[aria-selected="true"] { color: #fff; }
+  .tab[aria-selected="true"]::after { content: ""; position: absolute; left: .6rem; right: .6rem; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: linear-gradient(90deg, var(--fire), var(--ember)); }
+
+  /* Cartes / KPI */
+  .card { background: #121217; border: 1px solid #25252e; border-radius: 14px; }
+  .kpi strong { font-family: 'Pirata One', serif; font-weight: 400; font-size: 2.6rem; line-height: 1; color: #fff; letter-spacing: .02em; }
+  .kpi.hot strong { color: var(--fire); }
+  .kpi.troop strong { color: var(--troop); }
+
+  /* Mur des habitués */
+  .wall { overflow-x: auto; padding-bottom: .5rem; }
+  .wall-in { min-width: max-content; }
+  .wrow, .whead { display: grid; grid-template-columns: var(--cols); align-items: center; }
+  .wrow { border-bottom: 1px solid rgba(255,255,255,.04); }
+  .wrow:hover { background: rgba(255,255,255,.035); }
+  .wname { position: sticky; left: 0; z-index: 2; background: #0e0e12; padding: 3px 10px 3px 4px; font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; display: flex; gap: .4rem; align-items: center; min-width: 0; }
+  .wrow:hover .wname { background: #16161c; }
+  .wname .rk { color: #6b6b78; font-size: .7rem; width: 1.6rem; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+  .wname .nm { overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .wname .nm:hover { color: var(--ember); }
+  .whead .wname { background: #0e0e12; color: #7c7c8a; font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; }
+  .yh { text-align: center; font-size: .66rem; color: #7c7c8a; padding: 6px 0; font-variant-numeric: tabular-nums; }
+  .yh.up { color: var(--ember); background: repeating-linear-gradient(135deg, rgba(255,176,32,.14) 0 4px, transparent 4px 8px); }
+  .cell { width: var(--cell); height: var(--cell); margin: 2px auto; border-radius: 6px; background: #1a1a21; display: grid; place-items: center; font-size: .68rem; font-weight: 700; color: #1a0a02; border: 0; padding: 0; transition: transform .1s; }
+  button.cell { cursor: pointer; }
+  button.cell:hover, button.cell.sel { transform: scale(1.18); outline: 2px solid #fff; z-index: 1; position: relative; }
+  .cell.on { background: var(--fire); box-shadow: 0 0 10px rgba(255,90,31,.35); }
+  .cell.multi { background: var(--ember); box-shadow: 0 0 10px rgba(255,176,32,.35); }
+  .cell.st { box-shadow: 0 0 0 2px #0e0e12, 0 0 0 4px var(--troop); }
+  .cell.up { opacity: .6; }
+  .wtot { text-align: center; font-weight: 700; font-size: .85rem; color: #fff; font-variant-numeric: tabular-nums; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 4px; vertical-align: -1px; margin-right: 6px; }
+  .badge-st { display: inline-block; font-size: .6rem; font-weight: 700; color: #1b1033; background: var(--troop); border-radius: 4px; padding: 0 4px; line-height: 1.15rem; flex: none; }
+
+  /* Matrice salles x années */
+  .hm { display: grid; gap: 3px; align-items: center; }
+  .hm .hc { height: 30px; border-radius: 6px; display: grid; place-items: center; font-size: .72rem; font-weight: 600; color: #fff; border: 0; padding: 0; }
+  button.hc { cursor: pointer; transition: transform .1s; }
+  button.hc:hover { transform: scale(1.12); outline: 2px solid #fff; position: relative; z-index: 1; }
+  .hm .hl { font-size: .8rem; padding-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hm .hy { font-size: .66rem; color: #7c7c8a; text-align: center; }
+
+  /* Tableaux */
+  .tbl { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  .tbl th { position: sticky; top: 0; background: #121217; text-align: left; font-size: .7rem; text-transform: uppercase; letter-spacing: .07em; color: #8a8a98; padding: .6rem .7rem; cursor: pointer; white-space: nowrap; user-select: none; border-bottom: 1px solid #25252e; }
+  .tbl th:hover { color: #fff; }
+  .tbl td { padding: .5rem .7rem; border-bottom: 1px solid rgba(255,255,255,.045); }
+  .tbl th.num, .tbl td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tbl tbody tr[data-act] { cursor: pointer; }
+  .tbl tbody tr[data-act]:hover { background: rgba(255,255,255,.04); }
+
+  /* Barres CSS */
+  .bl { display: grid; grid-template-columns: minmax(0,9rem) 1fr auto; gap: .6rem; align-items: center; font-size: .85rem; padding: 3px 0; }
+  .bl .t { height: 8px; background: #1d1d25; border-radius: 8px; overflow: hidden; }
+  .bl .t i { display: block; height: 100%; border-radius: 8px; background: linear-gradient(90deg, var(--fire), var(--ember)); }
+  a.lnk, [data-act].lnk { cursor: pointer; text-decoration: underline; text-decoration-color: rgba(255,255,255,.25); text-underline-offset: 3px; }
+  a.lnk:hover, [data-act].lnk:hover { color: var(--ember); text-decoration-color: var(--ember); }
+  .chip { display: inline-flex; align-items: center; gap: .3rem; font-size: .75rem; border: 1px solid #2d2d38; background: #17171e; border-radius: 999px; padding: .15rem .6rem; }
+  .chip.f { border-color: rgba(255,90,31,.5); background: rgba(255,90,31,.12); color: #ffd2bf; }
+  .chip.t { border-color: rgba(167,139,250,.55); background: rgba(167,139,250,.14); color: #ddd1ff; }
+
+  /* Champs */
+  .fld { background: #17171e; border: 1px solid #2d2d38; color: #e4e4e7; border-radius: 10px; padding: .45rem .7rem; font-size: .88rem; }
+  .fld:focus { outline: 2px solid rgba(255,90,31,.6); outline-offset: 1px; }
+  .btn { border: 1px solid #2d2d38; background: #17171e; border-radius: 10px; padding: .45rem .8rem; font-size: .85rem; font-weight: 600; cursor: pointer; transition: background .15s; }
+  .btn:hover { background: #20202a; }
+
+  /* Tiroir de détails */
+  dialog.drawer { margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; width: min(480px, 100vw); background: #0f0f14; color: #e4e4e7; border: 0; border-left: 1px solid #25252e; padding: 0; }
+  dialog.drawer::backdrop { background: rgba(0,0,0,.6); backdrop-filter: blur(2px); }
+  dialog.drawer[open] { animation: slide .2s ease-out; }
+  @keyframes slide { from { transform: translateX(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @media (max-width: 640px) {
+    :root { --cell: 24px; }
+    .kpi strong { font-size: 2.1rem; }
+    dialog.drawer { margin: auto 0 0; height: 88dvh; max-height: 88dvh; width: 100vw; border-left: 0; border-top: 1px solid #25252e; border-radius: 16px 16px 0 0; }
+  }
+  [hidden] { display: none !important; }
+  .grid > * { min-width: 0; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+</style>
+</head>
+<body class="font-sans text-zinc-200 antialiased min-h-screen">
+
+<header class="border-b border-line">
+  <div class="max-w-6xl mx-auto px-4 pt-8 pb-8">
+    <p class="text-xs uppercase tracking-[.25em] text-fire font-semibold">FHMC · South Troopers Festival</p>
+    <h1 id="h1" class="font-display text-4xl sm:text-6xl mt-2 text-white leading-tight">FHMC : qui revient le plus&nbsp;?</h1>
+    <p id="lede" class="mt-3 text-zinc-400 max-w-3xl">Chargement des données…</p>
+    <div id="kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-7"></div>
+  </div>
+</header>
+
+<nav class="sticky top-0 z-30 bg-bg/85 backdrop-blur border-b border-line" aria-label="Navigation principale">
+  <div class="max-w-6xl mx-auto px-2">
+    <div id="tabs" role="tablist" class="flex overflow-x-auto scroll-thin"></div>
+  </div>
+</nav>
+
+<div id="banner" class="max-w-6xl mx-auto px-4 mt-4" hidden></div>
+
+<main class="max-w-6xl mx-auto px-4 py-8">
+
+  <!-- ACCUEIL -->
+  <section id="tab-accueil" data-tab>
+    <h2 class="font-display text-3xl text-white">Le mur des habitués</h2>
+    <p class="text-zinc-400 mt-1 text-sm">Une ligne par groupe, une case par édition. Survolez ou touchez une case allumée pour voir la salle.</p>
+
+    <div class="card mt-5 p-4">
+      <div class="flex flex-wrap gap-x-3 gap-y-2 items-center">
+        <label class="text-sm text-zinc-400" for="w-top">Afficher</label>
+        <select id="w-top" class="fld">
+          <option value="15">Top 15</option><option value="25" selected>Top 25</option><option value="50">Top 50</option><option value="100">Top 100</option><option value="0">Tous</option>
+        </select>
+        <select id="w-country" class="fld" aria-label="Filtrer par pays"></select>
+        <select id="w-venue" class="fld" aria-label="Filtrer par salle"></select>
+        <select id="w-sort" class="fld" aria-label="Trier par">
+          <option value="concerts">Tri : concerts</option><option value="editions">Tri : éditions</option><option value="streak">Tri : série consécutive</option><option value="az">Tri : A → Z</option>
+        </select>
+        <label class="inline-flex items-center gap-2 text-sm text-zinc-300 cursor-pointer"><input id="w-st" type="checkbox" class="accent-violet-400 w-4 h-4"> South Troopers uniquement</label>
+      </div>
+      <div class="flex flex-wrap gap-x-5 gap-y-1 text-xs text-zinc-400 mt-3">
+        <span><i class="sw" style="background:var(--fire)"></i>A joué</span>
+        <span><i class="sw" style="background:var(--ember)"></i>Plusieurs concerts dans l'année</span>
+        <span><i class="sw" style="background:#1a1a21;box-shadow:0 0 0 2px #0e0e12,0 0 0 3px var(--troop)"></i>Année au South Troopers</span>
+        <span><i class="sw" style="background:repeating-linear-gradient(135deg,rgba(255,176,32,.5) 0 3px,transparent 3px 6px)"></i>Édition à venir</span>
+      </div>
+      <div class="wall scroll-thin mt-4" id="wall"></div>
+      <div id="wall-info" class="mt-3 rounded-xl bg-panel2 border border-line px-4 py-3 text-sm min-h-[3.2rem]" aria-live="polite">Survolez ou touchez une case.</div>
+    </div>
+
+    <h2 class="font-display text-3xl text-white mt-12">Explorer</h2>
+    <p class="text-zinc-400 mt-1 text-sm">Chaque onglet creuse une question, à partir des mêmes données.</p>
+    <div id="cards" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-5"></div>
+  </section>
+
+  <!-- GROUPES -->
+  <section id="tab-groupes" data-tab hidden>
+    <h2 class="font-display text-3xl text-white">Groupes</h2>
+    <p class="text-zinc-400 mt-1 text-sm">Tous les groupes, triables. Cliquez une ligne pour le détail de sa carrière.</p>
+    <div class="grid lg:grid-cols-3 gap-4 mt-5">
+      <div class="card p-4 lg:col-span-1">
+        <h3 class="font-semibold text-white">Combien d'éditions par groupe&nbsp;?</h3>
+        <p class="text-xs text-zinc-500 mb-2">Nombre de groupes selon le nombre d'éditions où ils ont joué.</p>
+        <div class="h-64"><canvas id="ch-hist"></canvas></div>
+      </div>
+      <div class="card p-4 lg:col-span-2">
+        <div class="flex flex-wrap gap-2 mb-3">
+          <input id="g-q" type="search" placeholder="Rechercher un groupe…" class="fld flex-1 min-w-[10rem]" aria-label="Rechercher un groupe">
+          <select id="g-country" class="fld" aria-label="Pays"></select>
+          <label class="inline-flex items-center gap-2 text-sm text-zinc-300 cursor-pointer"><input id="g-st" type="checkbox" class="accent-violet-400 w-4 h-4"> South Troopers</label>
+        </div>
+        <p id="g-count" class="text-xs text-zinc-500 mb-2"></p>
+        <div id="g-table" class="overflow-auto scroll-thin max-h-[34rem]"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ANNEES -->
+  <section id="tab-annees" data-tab hidden>
+    <h2 class="font-display text-3xl text-white">Années</h2>
+    <p class="text-zinc-400 mt-1 text-sm">Évolution de l'activité édition par édition. Cliquez une barre ou une ligne pour le programme de l'année.</p>
+    <div class="grid lg:grid-cols-2 gap-4 mt-5">
+      <div class="card p-4"><h3 class="font-semibold text-white">Concerts &amp; groupes par année</h3><div class="h-72 mt-2"><canvas id="ch-years"></canvas></div></div>
+      <div class="card p-4"><h3 class="font-semibold text-white">Nouveaux groupes vs revenants</h3><div class="h-72 mt-2"><canvas id="ch-new"></canvas></div></div>
+    </div>
+    <div class="card p-4 mt-4"><div id="y-table" class="overflow-auto scroll-thin"></div></div>
+  </section>
+
+  <!-- SALLES -->
+  <section id="tab-salles" data-tab hidden>
+    <h2 class="font-display text-3xl text-white">Salles de concerts</h2>
+    <p class="text-zinc-400 mt-1 text-sm">Où jouent les groupes&nbsp;? Cliquez une salle, ou une case de la matrice, pour le détail.</p>
+    <div id="v-cards" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-5"></div>
+    <div class="grid gap-4 mt-4">
+      <div class="card p-4"><h3 class="font-semibold text-white">Concerts par salle</h3><div class="mt-2" id="ch-venues-wrap"><canvas id="ch-venues"></canvas></div></div>
+      <div class="card p-4">
+        <h3 class="font-semibold text-white">Matrice salles × années</h3>
+        <div class="overflow-x-auto scroll-thin mt-3"><div id="v-matrix"></div></div>
+        <p id="v-info" class="mt-3 rounded-xl bg-panel2 border border-line px-4 py-2.5 text-sm min-h-[2.6rem]">Survolez ou touchez une case.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- PAYS -->
+  <section id="tab-pays" data-tab hidden>
+    <h2 class="font-display text-3xl text-white">Nationalité des groupes</h2>
+    <p class="text-zinc-400 mt-1 text-sm">D'où viennent les groupes&nbsp;? Cliquez un pays pour voir ses groupes.</p>
+    <div class="grid lg:grid-cols-2 gap-4 mt-5">
+      <div class="card p-4"><h3 class="font-semibold text-white">Groupes par pays</h3><div id="ch-country-wrap" class="mt-2"><canvas id="ch-country"></canvas></div></div>
+      <div class="card p-4"><h3 class="font-semibold text-white">Part des concerts</h3><div class="h-80 mt-2"><canvas id="ch-country-pie"></canvas></div></div>
+    </div>
+    <div class="grid lg:grid-cols-2 gap-4 mt-4">
+      <div class="card p-4"><div id="c-table" class="overflow-auto scroll-thin max-h-[32rem]"></div></div>
+      <div class="card p-4"><h3 class="font-semibold text-white">Pays × salles</h3><p class="text-xs text-zinc-500">Nombre de concerts.</p><div class="overflow-auto scroll-thin mt-3 max-h-[32rem]" id="c-matrix"></div></div>
+    </div>
+  </section>
+
+  <!-- SOUTH TROOPERS -->
+  <section id="tab-st" data-tab hidden>
+    <h2 class="font-display text-3xl text-white">South Troopers Festival</h2>
+    <p id="st-lede" class="text-zinc-400 mt-1 text-sm"></p>
+    <div id="st-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5"></div>
+    <div class="grid lg:grid-cols-2 gap-4 mt-4">
+      <div class="card p-4"><h3 class="font-semibold text-white">Groupes par année de passage</h3><div class="h-64 mt-2"><canvas id="ch-st-years"></canvas></div></div>
+      <div class="card p-4"><h3 class="font-semibold text-white">Fidélité : South Troopers vs autres</h3><p class="text-xs text-zinc-500">Moyenne par groupe.</p><div class="h-64 mt-2"><canvas id="ch-st-cmp"></canvas></div></div>
+    </div>
+    <div class="card p-4 mt-4">
+      <h3 class="font-semibold text-white">Avant / pendant / après le South Troopers</h3>
+      <p class="text-xs text-zinc-500 mb-2">Concerts du groupe dans les salles avant, pendant et après son année au festival.</p>
+      <div id="st-table" class="overflow-auto scroll-thin"></div>
+    </div>
+  </section>
+</main>
+
+<footer class="border-t border-line">
+  <div class="max-w-6xl mx-auto px-4 py-8 text-sm text-zinc-500 flex flex-wrap gap-4 justify-between items-center">
+    <p id="foot-src">Données : Google Sheets.</p>
+    <div class="flex gap-2 flex-wrap">
+      <button id="btn-reload" class="btn text-zinc-300" type="button">↻ Recharger les données</button>
+      <label class="btn text-zinc-300 cursor-pointer">Charger un CSV local<input id="file" type="file" accept=".csv,text/csv" class="hidden"></label>
+    </div>
+  </div>
+</footer>
+
+<dialog id="drawer" class="drawer" aria-labelledby="dr-title">
+  <div class="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-line sticky top-0 bg-[#0f0f14] z-10">
+    <div class="min-w-0"><p id="dr-kicker" class="text-[.7rem] uppercase tracking-[.2em] text-fire font-semibold"></p><h3 id="dr-title" class="font-display text-3xl text-white leading-tight break-words"></h3></div>
+    <button id="dr-close" class="btn flex-none" type="button" aria-label="Fermer">✕</button>
+  </div>
+  <div id="dr-body" class="px-5 py-4 overflow-y-auto scroll-thin" style="max-height: calc(100% - 5.5rem)"></div>
+</dialog>
+
+<script>
+(() => {
+'use strict';
+
+const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRrZh4X8dRJ5RdyZ-hSKrJA8YWvrJTlUC0GVDpzmkiMC8bKslIKabJ4rQMa-gpDbGlvo3yPKCsqvEPV/pub?output=csv';
+const SHEET_URL = CSV_URL.replace('output=csv', 'output=xlsx');
+const LS_KEY = 'fhmc-csv-cache-v1';
+const THIS_YEAR = new Date().getFullYear();
+
+/* ---------- Utilitaires ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = n => Number(n).toLocaleString('fr-FR');
+const fmt1 = n => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const pct = (a, b) => b ? Math.round(100 * a / b) + ' %' : '—';
+const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const plural = (n, one, many) => `${fmt(n)} ${n > 1 ? many : one}`;
+const ord = n => n === 1 ? '1er' : n + 'e';
+const sum = a => a.reduce((x, y) => x + y, 0);
+const yy = y => "’" + String(y).slice(2);
+const PALETTE = ['#ff5a1f', '#ffb020', '#a78bfa', '#2dd4bf', '#fb7185', '#60a5fa', '#a3e635', '#f472b6', '#fdba74', '#94a3b8'];
+
+const COUNTRY_FIX = {
+  'nancy': 'France', 'grenoble': 'France', 'paris': 'France', 'marseille': 'France',
+  'irelande': 'Irlande', 'etats unis': 'États-Unis', 'usa': 'États-Unis', 'ecosse': 'Écosse',
+  'norvege': 'Norvège', 'suede': 'Suède', 'hollande': 'Pays-Bas', 'turquie': 'Turquie'
+};
+
+/* ---------- Construction du modèle à partir du CSV ---------- */
+let D = null; // données dérivées
+
+function parseVenues(cell) {
+  if (cell == null) return [];
+  return String(cell).split(/\r?\n/).map(s => s.replace(/;/g, ',').replace(/\s+/g, ' ').trim()).filter(Boolean);
+}
+
+function build(matrix) {
+  const head = (matrix[0] || []).map(h => String(h ?? '').trim());
+  let iName = head.findIndex(h => /^nom/i.test(h)); if (iName < 0) iName = 0;
+  const iST = head.findIndex(h => /south/i.test(h));
+  const iCountry = head.findIndex(h => /pays/i.test(h));
+  const yearCols = [];
+  head.forEach((h, i) => {
+    if (/^(19|20)\d{2}$/.test(h)) yearCols.push({ year: +h, i, j: /salle/i.test(head[i + 1] || '') ? i + 1 : -1 });
+  });
+  if (!yearCols.length) throw new Error("Aucune colonne d'année détectée dans le fichier.");
+  yearCols.sort((a, b) => a.year - b.year);
+
+  const venueMap = new Map();   // clé -> {variants, ...}
+  const countryMap = new Map(); // clé -> {name, ...}
+  const bands = [];
+
+  const venueOf = raw => {
+    const key = norm(raw);
+    let v = venueMap.get(key);
+    if (!v) { v = { key, variants: new Map(), concerts: 0, bands: new Set(), perYear: {}, byBand: new Map() }; venueMap.set(key, v); }
+    v.variants.set(raw, (v.variants.get(raw) || 0) + 1);
+    return v;
+  };
+
+  matrix.slice(1).forEach(r => {
+    const name = String(r[iName] ?? '').trim();
+    if (!name) return;
+    const cRaw = iCountry >= 0 ? String(r[iCountry] ?? '').trim() : '';
+    const cKey = norm(cRaw) || 'inconnu';
+    let country = countryMap.get(cKey);
+    if (!country) {
+      const nm = COUNTRY_FIX[cKey] || (cRaw ? cRaw[0].toUpperCase() + cRaw.slice(1) : 'Inconnu');
+      country = { key: norm(nm), name: nm };
+      countryMap.set(cKey, country);
+    }
+    const stN = iST >= 0 ? parseInt(r[iST], 10) : NaN;
+    const b = { id: bands.length, name, country: country.name, st: Number.isFinite(stN) ? stN : null, plays: {}, total: 0, years: [], venues: new Map() };
+    yearCols.forEach(({ year, i, j }) => {
+      let n = parseInt(r[i], 10);
+      const lines = j >= 0 ? parseVenues(r[j]) : [];
+      if (!(n > 0)) n = lines.length;
+      if (!(n > 0)) return;
+      const keys = lines.map(l => {
+        const v = venueOf(l);
+        v.concerts++; v.bands.add(b.id);
+        v.perYear[year] = (v.perYear[year] || 0) + 1;
+        v.byBand.set(b.id, (v.byBand.get(b.id) || 0) + 1);
+        b.venues.set(v.key, (b.venues.get(v.key) || 0) + 1);
+        return v.key;
+      });
+      b.plays[year] = { n, venues: keys };
+      b.total += n;
+      b.years.push(year);
+    });
+    bands.push(b);
+  });
+
+  // Salles : nom d'affichage = variante la plus fréquente
+  const venues = [...venueMap.values()].map(v => {
+    const name = [...v.variants.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const [short, ...rest] = name.split(',');
+    return Object.assign(v, { name, short: short.trim(), city: rest.join(',').trim() });
+  }).sort((a, b) => b.concerts - a.concerts || a.name.localeCompare(b.name, 'fr'));
+  const vByKey = new Map(venues.map(v => [v.key, v]));
+
+  // Années : celles qui ont au moins un concert
+  const years = yearCols.map(c => c.year).filter(y => bands.some(b => b.plays[y]));
+  const gaps = [];
+  for (let y = years[0]; y <= years[years.length - 1]; y++) if (!years.includes(y)) gaps.push(y);
+
+  const yearStats = years.map(y => {
+    const played = bands.filter(b => b.plays[y]);
+    const news = played.filter(b => b.years[0] === y);
+    return { year: y, concerts: sum(played.map(b => b.plays[y].n)), bands: played.length, news: news.length, returning: played.length - news.length, upcoming: y > THIS_YEAR,
+      venues: new Set(played.flatMap(b => b.plays[y].venues)).size };
+  });
+
+  // Séries consécutives (par rapport à la liste des éditions)
+  bands.forEach(b => {
+    let best = 0, cur = 0;
+    years.forEach(y => { if (b.plays[y]) { cur++; best = Math.max(best, cur); } else cur = 0; });
+    b.streak = best;
+    b.editions = b.years.length;
+    b.first = b.years[0]; b.last = b.years[b.years.length - 1];
+    b.venueCount = b.venues.size;
+  });
+
+  const countries = [...new Set(bands.map(b => b.country))].map(name => {
+    const list = bands.filter(b => b.country === name);
+    return { name, bands: list, groupes: list.length, concerts: sum(list.map(b => b.total)) };
+  }).sort((a, b) => b.groupes - a.groupes || b.concerts - a.concerts);
+
+  const rank = [...bands].sort((a, b) => b.total - a.total || b.editions - a.editions || a.name.localeCompare(b.name, 'fr'));
+  return { bands, rank, years, gaps, yearStats, venues, vByKey, countries, bandById: id => bands[id] };
+}
+
+/* ---------- Dérivés globaux ---------- */
+const totalConcerts = () => sum(D.bands.map(b => b.total));
+const stBands = () => D.bands.filter(b => b.st);
+const vName = k => D.vByKey.get(k)?.name || 'Salle non renseignée';
+const uniq = a => [...new Set(a)];
+
+/* ---------- Chargement ---------- */
+function setLede() {
+  const y = D.years;
+  const top = D.rank[0];
+  $('#lede').innerHTML = `${plural(D.bands.length, 'groupe', 'groupes')} pour ${plural(totalConcerts(), 'concert', 'concerts')} dans ${plural(D.venues.length, 'salle', 'salles')}, entre ${y[0]} et ${y[y.length - 1]}. Le plus fidèle&nbsp;: <button class="lnk text-white font-semibold" data-act="band" data-id="${top.id}">${esc(top.name)}</button> (${plural(top.total, 'concert', 'concerts')}).`;
+}
+
+function renderKpis() {
+  const once = D.bands.filter(b => b.total === 1).length;
+  const fr = D.bands.filter(b => norm(b.country) === 'france').length;
+  const st = stBands();
+  const stYears = uniq(st.map(b => b.st)).sort();
+  const cards = [
+    ['Groupes différents', D.bands.length, `${D.countries.length} pays d'origine`, ''],
+    ['Concerts', totalConcerts(), 'un groupe sur une édition', 'hot'],
+    ['Éditions', D.years.length, D.gaps.length ? `hors ${D.gaps.join(', ')} (pas d'édition)` : `${D.years[0]}–${D.years[D.years.length - 1]}`, ''],
+    ['Salles différentes', D.venues.length, `${D.venues[0].short} en tête`, ''],
+    ['Groupes français', pct(fr, D.bands.length), `${fmt(fr)} sur ${fmt(D.bands.length)}`, ''],
+    ['Venus une seule fois', once, `${pct(once, D.bands.length)} des groupes`, ''],
+    ['South Troopers', st.length, `groupes · ${plural(stYears.length, 'édition', 'éditions')}`, 'troop'],
+    ['Série record', Math.max(...D.bands.map(b => b.streak)), `éditions de suite · ${D.bands.slice().sort((a, b) => b.streak - a.streak)[0].name}`, '']
+  ];
+  $('#kpis').innerHTML = cards.map(([l, v, s, c]) => `<div class="card kpi ${c} p-4"><span class="text-xs uppercase tracking-wider text-zinc-500 font-semibold">${esc(l)}</span><strong class="block mt-1.5">${typeof v === 'number' ? fmt(v) : esc(v)}</strong><small class="block mt-1.5 text-xs text-zinc-500 truncate" title="${esc(s)}">${esc(s)}</small></div>`).join('');
+}
+
+/* ---------- Mur des habitués ---------- */
+const wall = { sel: null };
+
+function initWallControls() {
+  $('#w-country').innerHTML = `<option value="">Tous les pays</option>` + D.countries.map(c => `<option value="${esc(c.name)}">${esc(c.name)} (${c.groupes})</option>`).join('');
+  $('#w-venue').innerHTML = `<option value="">Toutes les salles</option>` + D.venues.map(v => `<option value="${esc(v.key)}">${esc(v.name)}</option>`).join('');
+}
+
+function renderWall() {
+  const top = +$('#w-top').value, country = $('#w-country').value, venue = $('#w-venue').value, sort = $('#w-sort').value, stOnly = $('#w-st').checked;
+  const score = b => venue ? (b.venues.get(venue) || 0) : b.total;
+  let list = D.bands.filter(b => (!country || b.country === country) && (!stOnly || b.st) && (!venue || b.venues.has(venue)));
+  const cmp = {
+    concerts: (a, b) => score(b) - score(a) || b.editions - a.editions,
+    editions: (a, b) => b.editions - a.editions || b.total - a.total,
+    streak: (a, b) => b.streak - a.streak || b.total - a.total,
+    az: (a, b) => 0
+  }[sort];
+  list = list.sort((a, b) => cmp(a, b) || a.name.localeCompare(b.name, 'fr'));
+  const shown = top ? list.slice(0, top) : list;
+  const ys = D.years;
+  const cols = `minmax(150px, 230px) repeat(${ys.length}, calc(var(--cell) + 6px)) 46px`;
+
+  const head = `<div class="whead" style="--cols:${cols}"><div class="wname"><span class="rk"></span>Groupe</div>${ys.map(y => `<div class="yh ${y > THIS_YEAR ? 'up' : ''}" title="${y}${y > THIS_YEAR ? ' (à venir)' : ''}">${yy(y)}</div>`).join('')}<div class="yh">Tot.</div></div>`;
+  const rows = shown.map((b, i) => {
+    const cells = ys.map(y => {
+      const p = b.plays[y];
+      const lit = p && (!venue || p.venues.includes(venue));
+      const isST = b.st === y;
+      if (!lit && !isST) return `<span class="cell"></span>`;
+      const cls = ['cell', lit ? (p.n > 1 ? 'multi' : 'on') : '', isST ? 'st' : '', y > THIS_YEAR ? 'up' : ''].join(' ');
+      return `<button type="button" class="${cls}" data-b="${b.id}" data-y="${y}" aria-label="${esc(b.name)} ${y}">${lit && p.n > 1 ? p.n : ''}</button>`;
+    }).join('');
+    return `<div class="wrow" style="--cols:${cols}"><div class="wname"><span class="rk">${i + 1}</span><span class="nm" data-act="band" data-id="${b.id}" title="${esc(b.name)}">${esc(b.name)}</span>${b.st ? `<span class="badge-st" title="South Troopers ${b.st}">ST</span>` : ''}</div>${cells}<div class="wtot">${score(b)}</div></div>`;
+  }).join('');
+  $('#wall').innerHTML = shown.length ? `<div class="wall-in">${head}${rows}</div>` : `<p class="text-zinc-500 py-6 text-center">Aucun groupe ne correspond à ces filtres.</p>`;
+  wall.sel = null;
+  $('#wall-info').textContent = `${plural(shown.length, 'groupe affiché', 'groupes affichés')} sur ${fmt(list.length)}. Survolez ou touchez une case.`;
+}
+
+function cellInfo(b, y) {
+  const p = b.plays[y];
+  const stTxt = b.st === y ? ` <span class="chip t">South Troopers ${y}</span>` : '';
+  if (!p) return `<strong class="text-white">${esc(b.name)}</strong> · ${y}${stTxt}<br><span class="text-zinc-400">Pas de concert dans les salles cette année-là.</span>`;
+  const rankIdx = b.years.indexOf(y) + 1;
+  const venues = p.venues.length ? uniq(p.venues).map(k => `<span class="chip f">${esc(vName(k))}</span>`).join(' ') : '<span class="chip">Salle non renseignée</span>';
+  return `<strong class="text-white">${esc(b.name)}</strong> <span class="text-zinc-400">(${esc(b.country)})</span> · <strong>${y}</strong>${y > THIS_YEAR ? ' <span class="chip">à venir</span>' : ''}${stTxt}<br>${plural(p.n, 'concert', 'concerts')} · ${ord(rankIdx)} passage sur ${b.editions}<div class="mt-1.5 flex flex-wrap gap-1.5">${venues}</div>`;
+}
+
+function initWallEvents() {
+  const wallEl = $('#wall'), info = $('#wall-info');
+  const show = btn => { const b = D.bandById(+btn.dataset.b); info.innerHTML = cellInfo(b, +btn.dataset.y); };
+  wallEl.addEventListener('mouseover', e => { const c = e.target.closest('button.cell'); if (c && !wall.sel) show(c); });
+  wallEl.addEventListener('focusin', e => { const c = e.target.closest('button.cell'); if (c) show(c); });
+  wallEl.addEventListener('click', e => {
+    const c = e.target.closest('button.cell'); if (!c) return;
+    $$('.cell.sel', wallEl).forEach(x => x.classList.remove('sel'));
+    if (wall.sel === c) { wall.sel = null; return; }
+    wall.sel = c; c.classList.add('sel'); show(c);
+  });
+  wallEl.addEventListener('mouseleave', () => { if (!wall.sel) info.textContent = 'Survolez ou touchez une case.'; });
+  ['w-top', 'w-country', 'w-venue', 'w-sort', 'w-st'].forEach(id => $('#' + id).addEventListener('change', renderWall));
+}
+
+/* ---------- Cartes « Explorer » ---------- */
+function renderCards() {
+  const best = [...D.yearStats].sort((a, b) => b.concerts - a.concerts)[0];
+  const topC = D.countries[0];
+  const st = stBands();
+  const cards = [
+    ['groupes', 'Groupes', 'Classement, fidélité et séries consécutives.', `${fmt(D.bands.length)} groupes`],
+    ['annees', 'Années', 'Concerts, nouveaux venus et revenants par édition.', `Record : ${best.year} (${best.concerts} concerts)`],
+    ['salles', 'Salles', 'Où se jouent les concerts, année par année.', `${D.venues.length} salles · ${D.venues[0].short} en tête`],
+    ['pays', 'Nationalités', 'La carte d\'identité des groupes programmés.', `${topC.name} : ${topC.groupes} groupes`],
+    ['st', 'South Troopers', 'Les groupes passés au festival, avant et après.', `${st.length} groupes`]
+  ];
+  $('#cards').innerHTML = cards.map(([id, t, d, s]) => `<button type="button" data-act="tab" data-id="${id}" class="card p-5 text-left hover:border-fire/60 hover:bg-panel2 transition group"><span class="font-display text-2xl text-white group-hover:text-ember">${t} →</span><span class="block text-sm text-zinc-400 mt-1">${d}</span><span class="block text-xs text-fire font-semibold mt-3">${esc(s)}</span></button>`).join('');
+}
+
+/* ---------- Tableaux triables ---------- */
+function dataTable(el, cols, rows, st, rowAttr) {
+  const draw = () => {
+    const c = cols.find(c => c.key === st.key) || cols[0];
+    const sorted = [...rows].sort((a, b) => {
+      const x = c.val(a), y = c.val(b);
+      const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'fr');
+      return st.dir === 'asc' ? r : -r;
+    });
+    el.innerHTML = `<table class="tbl"><thead><tr>${cols.map(c => `<th data-k="${c.key}" class="${c.num ? 'num' : ''}" aria-sort="${st.key === c.key ? (st.dir === 'asc' ? 'ascending' : 'descending') : 'none'}">${esc(c.label)}${st.key === c.key ? (st.dir === 'asc' ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>${sorted.map(r => `<tr ${rowAttr ? rowAttr(r) : ''}>${cols.map(c => `<td class="${c.num ? 'num' : ''}">${c.html ? c.html(r) : esc(c.val(r))}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  };
+  el.onclick = e => {
+    const th = e.target.closest('th[data-k]'); if (!th) return;
+    const c = cols.find(c => c.key === th.dataset.k);
+    if (st.key === c.key) st.dir = st.dir === 'asc' ? 'desc' : 'asc'; else { st.key = c.key; st.dir = c.num ? 'desc' : 'asc'; }
+    draw();
+  };
+  draw();
+}
+
+/* ---------- Graphiques ---------- */
+const charts = {};
+function mkChart(id, cfg) {
+  charts[id]?.destroy();
+  const el = document.getElementById(id);
+  cfg.options = Object.assign({ responsive: true, maintainAspectRatio: false }, cfg.options);
+  charts[id] = new Chart(el, cfg);
+  return charts[id];
+}
+function chartDefaults() {
+  Chart.defaults.color = '#a1a1aa';
+  Chart.defaults.borderColor = 'rgba(255,255,255,.07)';
+  Chart.defaults.font.family = 'Archivo, system-ui, sans-serif';
+  Chart.defaults.plugins.tooltip.backgroundColor = '#1c1c25';
+  Chart.defaults.plugins.tooltip.borderColor = '#2d2d38';
+  Chart.defaults.plugins.tooltip.borderWidth = 1;
+  Chart.defaults.plugins.tooltip.padding = 10;
+  Chart.defaults.plugins.legend.labels.usePointStyle = true;
+  Chart.defaults.plugins.legend.labels.boxWidth = 8;
+}
+const hbarHeight = (id, n) => { document.getElementById(id).parentElement.style.height = Math.max(180, n * 28 + 50) + 'px'; };
+const alpha = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, '0');
+
+/* ---------- Onglet Groupes ---------- */
+const gState = { key: 'total', dir: 'desc' };
+function renderGroupes() {
+  const dist = {};
+  D.bands.forEach(b => dist[b.editions] = (dist[b.editions] || 0) + 1);
+  const max = Math.max(...Object.keys(dist).map(Number));
+  const labels = Array.from({ length: max }, (_, i) => i + 1);
+  mkChart('ch-hist', { type: 'bar',
+    data: { labels, datasets: [{ label: 'Groupes', data: labels.map(l => dist[l] || 0), backgroundColor: '#ff5a1f', borderRadius: 4 }] },
+    options: { plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => `${i[0].label} édition${+i[0].label > 1 ? 's' : ''}` } } }, scales: { x: { title: { display: true, text: "Éditions jouées" }, grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 } } } } });
+
+  if (!$('#g-country').options.length) $('#g-country').innerHTML = `<option value="">Tous les pays</option>` + D.countries.map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+  drawGroupTable();
+}
+function drawGroupTable() {
+  const q = norm($('#g-q').value), c = $('#g-country').value, st = $('#g-st').checked;
+  const rows = D.bands.filter(b => (!q || norm(b.name).includes(q)) && (!c || b.country === c) && (!st || b.st));
+  $('#g-count').textContent = `${plural(rows.length, 'groupe', 'groupes')} · ${plural(sum(rows.map(b => b.total)), 'concert', 'concerts')}`;
+  dataTable($('#g-table'), [
+    { key: 'name', label: 'Groupe', val: b => b.name, html: b => `<span class="text-white font-medium">${esc(b.name)}</span>${b.st ? ` <span class="badge-st">ST ${b.st}</span>` : ''}` },
+    { key: 'country', label: 'Pays', val: b => b.country },
+    { key: 'total', label: 'Concerts', num: true, val: b => b.total },
+    { key: 'editions', label: 'Éditions', num: true, val: b => b.editions },
+    { key: 'streak', label: 'Série', num: true, val: b => b.streak },
+    { key: 'venues', label: 'Salles', num: true, val: b => b.venueCount },
+    { key: 'first', label: 'Début', num: true, val: b => b.first ?? 0, html: b => b.first ?? '—' }
+  ], rows, gState, b => `data-act="band" data-id="${b.id}"`);
+}
+
+/* ---------- Onglet Années ---------- */
+const yState = { key: 'year', dir: 'desc' };
+function renderAnnees() {
+  const ys = D.yearStats, labels = ys.map(y => y.year + (y.upcoming ? ' (à venir)' : ''));
+  const click = (e, els) => { if (els.length) openDrawer('year', String(ys[els[0].index].year)); };
+  mkChart('ch-years', { data: { labels, datasets: [
+    { type: 'bar', label: 'Concerts', data: ys.map(y => y.concerts), backgroundColor: ys.map(y => y.upcoming ? alpha('#ff5a1f', .4) : '#ff5a1f'), borderRadius: 4, order: 2 },
+    { type: 'line', label: 'Groupes différents', data: ys.map(y => y.bands), borderColor: '#ffb020', backgroundColor: '#ffb020', tension: .3, pointRadius: 3, order: 1 }
+  ] }, options: { onClick: click, interaction: { mode: 'index', intersect: false }, scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 } } } } });
+  mkChart('ch-new', { type: 'bar', data: { labels, datasets: [
+    { label: 'Nouveaux', data: ys.map(y => y.news), backgroundColor: '#2dd4bf', borderRadius: 3 },
+    { label: 'Revenants', data: ys.map(y => y.returning), backgroundColor: '#a78bfa', borderRadius: 3 }
+  ] }, options: { onClick: click, interaction: { mode: 'index', intersect: false }, scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } } } });
+  dataTable($('#y-table'), [
+    { key: 'year', label: 'Année', num: true, val: y => y.year, html: y => `<span class="text-white font-semibold">${y.year}</span>${y.upcoming ? ' <span class="chip">à venir</span>' : ''}` },
+    { key: 'concerts', label: 'Concerts', num: true, val: y => y.concerts },
+    { key: 'bands', label: 'Groupes', num: true, val: y => y.bands },
+    { key: 'news', label: 'Nouveaux', num: true, val: y => y.news },
+    { key: 'returning', label: 'Revenants', num: true, val: y => y.returning },
+    { key: 'part', label: '% nouveaux', num: true, val: y => y.bands ? y.news / y.bands : 0, html: y => pct(y.news, y.bands) },
+    { key: 'venues', label: 'Salles', num: true, val: y => y.venues }
+  ], ys, yState, y => `data-act="year" data-id="${y.year}"`);
+}
+
+/* ---------- Onglet Salles ---------- */
+function renderSalles() {
+  $('#v-cards').innerHTML = D.venues.map((v, i) => {
+    const ys = Object.keys(v.perYear).map(Number).sort((a, b) => a - b);
+    const top = [...v.byBand.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, n]) => `${esc(D.bandById(id).name)} (${n})`).join(', ');
+    return `<button type="button" data-act="venue" data-id="${esc(v.key)}" class="card p-4 text-left hover:border-fire/60 hover:bg-panel2 transition">
+      <span class="text-xs text-fire font-semibold">#${i + 1}</span>
+      <span class="block font-display text-2xl text-white leading-tight">${esc(v.short)}</span>
+      <span class="block text-xs text-zinc-500">${esc(v.city)}</span>
+      <span class="flex gap-4 mt-3 text-sm"><span><b class="text-white">${fmt(v.concerts)}</b> <span class="text-zinc-500">concerts</span></span><span><b class="text-white">${fmt(v.bands.size)}</b> <span class="text-zinc-500">groupes</span></span><span><b class="text-white">${ys[0]}–${ys[ys.length - 1]}</b></span></span>
+      <span class="block text-xs text-zinc-500 mt-2 truncate" title="${top}">Habitués : ${top}</span></button>`;
+  }).join('');
+
+  hbarHeight('ch-venues', D.venues.length);
+  mkChart('ch-venues', { type: 'bar', data: { labels: D.venues.map(v => v.name), datasets: [{ label: 'Concerts', data: D.venues.map(v => v.concerts), backgroundColor: D.venues.map((_, i) => PALETTE[i % PALETTE.length]), borderRadius: 4 }] },
+    options: { indexAxis: 'y', onClick: (e, els) => els.length && openDrawer('venue', D.venues[els[0].index].key), plugins: { legend: { display: false } }, scales: { y: { grid: { display: false } }, x: { beginAtZero: true, ticks: { precision: 0 } } } } });
+
+  const ys = D.years, max = Math.max(...D.venues.flatMap(v => Object.values(v.perYear)));
+  const cols = `minmax(8rem, 11rem) repeat(${ys.length}, minmax(26px, 1fr))`;
+  $('#v-matrix').innerHTML = `<div class="hm" style="grid-template-columns:${cols}; min-width: ${ys.length * 30 + 150}px"><span></span>${ys.map(y => `<span class="hy">${yy(y)}</span>`).join('')}${D.venues.map(v => `<span class="hl" title="${esc(v.name)}">${esc(v.short)}</span>${ys.map(y => {
+    const n = v.perYear[y] || 0;
+    return n ? `<button type="button" class="hc" data-vy="${esc(v.key)}|${y}" style="background:rgba(255,90,31,${.2 + .8 * n / max})">${n}</button>` : `<span class="hc" style="background:#16161c"></span>`;
+  }).join('')}`).join('')}</div>`;
+}
+function initSallesEvents() {
+  const m = $('#v-matrix'), info = $('#v-info');
+  const text = btn => { const [k, y] = btn.dataset.vy.split('|'); const v = D.vByKey.get(k); const n = v.perYear[y]; const nb = D.bands.filter(b => b.plays[y]?.venues.includes(k)).length; return `<strong class="text-white">${esc(v.name)}</strong> · ${y} : ${plural(n, 'concert', 'concerts')}, ${plural(nb, 'groupe', 'groupes')}`; };
+  m.addEventListener('mouseover', e => { const b = e.target.closest('button.hc'); if (b) info.innerHTML = text(b); });
+  m.addEventListener('focusin', e => { const b = e.target.closest('button.hc'); if (b) info.innerHTML = text(b); });
+}
+
+/* ---------- Onglet Pays ---------- */
+const cState = { key: 'groupes', dir: 'desc' };
+function renderPays() {
+  const cs = D.countries;
+  hbarHeight('ch-country', cs.length);
+  mkChart('ch-country', { type: 'bar', data: { labels: cs.map(c => c.name), datasets: [{ label: 'Groupes', data: cs.map(c => c.groupes), backgroundColor: cs.map((_, i) => PALETTE[i % PALETTE.length]), borderRadius: 4 }] },
+    options: { indexAxis: 'y', onClick: (e, els) => els.length && openDrawer('country', cs[els[0].index].name), plugins: { legend: { display: false } }, scales: { y: { grid: { display: false } }, x: { beginAtZero: true, ticks: { precision: 0 } } } } });
+  const topN = cs.slice(0, 7), rest = cs.slice(7);
+  const pie = topN.map(c => ({ n: c.name, v: c.concerts }));
+  if (rest.length) pie.push({ n: 'Autres', v: sum(rest.map(c => c.concerts)) });
+  mkChart('ch-country-pie', { type: 'doughnut', data: { labels: pie.map(p => p.n), datasets: [{ data: pie.map(p => p.v), backgroundColor: PALETTE, borderColor: '#121217', borderWidth: 3 }] },
+    options: { cutout: '58%', plugins: { legend: { position: 'right' }, tooltip: { callbacks: { label: c => ` ${c.label} : ${c.parsed} concerts (${pct(c.parsed, totalConcerts())})` } } } } });
+  dataTable($('#c-table'), [
+    { key: 'name', label: 'Pays', val: c => c.name, html: c => `<span class="text-white font-medium">${esc(c.name)}</span>` },
+    { key: 'groupes', label: 'Groupes', num: true, val: c => c.groupes },
+    { key: 'pg', label: '% groupes', num: true, val: c => c.groupes, html: c => pct(c.groupes, D.bands.length) },
+    { key: 'concerts', label: 'Concerts', num: true, val: c => c.concerts },
+    { key: 'avg', label: 'Moy./groupe', num: true, val: c => c.concerts / c.groupes, html: c => fmt1(c.concerts / c.groupes) }
+  ], cs, cState, c => `data-act="country" data-id="${esc(c.name)}"`);
+
+  const vs = D.venues;
+  const cnt = (c, v) => sum(c.bands.map(b => b.venues.get(v.key) || 0));
+  const max = Math.max(...cs.flatMap(c => vs.map(v => cnt(c, v))));
+  $('#c-matrix').innerHTML = `<table class="tbl"><thead><tr><th>Pays</th>${vs.map(v => `<th class="num" title="${esc(v.name)}">${esc(v.short)}</th>`).join('')}</tr></thead><tbody>${cs.map(c => `<tr><td class="text-white">${esc(c.name)}</td>${vs.map(v => { const n = cnt(c, v); return `<td class="num" style="${n ? `background:rgba(255,90,31,${.12 + .7 * n / max})` : ''}" title="${esc(c.name)} · ${esc(v.name)}">${n || ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+/* ---------- Onglet South Troopers ---------- */
+const sState = { key: 'st', dir: 'asc' };
+function renderST() {
+  const st = stBands(), others = D.bands.filter(b => !b.st);
+  const stYears = uniq(st.map(b => b.st)).sort((a, b) => a - b);
+  $('#st-lede').textContent = st.length ? `${plural(st.length, 'groupe', 'groupes')} de la liste ont joué au South Troopers Festival (${stYears.join(', ')}). L'année indiquée est celle de leur passage.` : 'Aucun groupe renseigné pour le South Troopers Festival.';
+  const avg = a => a.length ? sum(a) / a.length : 0;
+  const top15 = D.rank.slice(0, 15).filter(b => b.st).length;
+  const kp = [
+    ['Groupes ST', st.length, `${pct(st.length, D.bands.length)} des groupes`, 'troop'],
+    ['Éditions ST', stYears.length, stYears.join(' · '), ''],
+    ['Dans le top 15', top15, 'groupes les plus fidèles', ''],
+    ['Pays représentés', uniq(st.map(b => b.country)).length, uniq(st.map(b => b.country)).join(', '), '']
+  ];
+  $('#st-kpis').innerHTML = kp.map(([l, v, s, c]) => `<div class="card kpi ${c} p-4"><span class="text-xs uppercase tracking-wider text-zinc-500 font-semibold">${esc(l)}</span><strong class="block mt-1.5">${fmt(v)}</strong><small class="block mt-1.5 text-xs text-zinc-500 truncate" title="${esc(s)}">${esc(s)}</small></div>`).join('');
+
+  mkChart('ch-st-years', { type: 'bar', data: { labels: stYears, datasets: [{ label: 'Groupes', data: stYears.map(y => st.filter(b => b.st === y).length), backgroundColor: '#a78bfa', borderRadius: 4 }] },
+    options: { onClick: (e, els) => { if (els.length) { const y = stYears[els[0].index]; openDrawer('stYear', String(y)); } }, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 } } } } });
+  mkChart('ch-st-cmp', { type: 'bar', data: { labels: ['Concerts / groupe', 'Éditions / groupe', 'Salles / groupe'], datasets: [
+    { label: 'South Troopers', data: [avg(st.map(b => b.total)), avg(st.map(b => b.editions)), avg(st.map(b => b.venueCount))], backgroundColor: '#a78bfa', borderRadius: 4 },
+    { label: 'Autres groupes', data: [avg(others.map(b => b.total)), avg(others.map(b => b.editions)), avg(others.map(b => b.venueCount))], backgroundColor: '#ff5a1f', borderRadius: 4 }
+  ] }, options: { scales: { x: { grid: { display: false } }, y: { beginAtZero: true } }, plugins: { tooltip: { callbacks: { label: c => ` ${c.dataset.label} : ${fmt1(c.parsed.y)}` } } } } });
+
+  const rows = st.map(b => {
+    const f = fn => sum(b.years.filter(fn).map(y => b.plays[y].n));
+    return { b, before: f(y => y < b.st), during: f(y => y === b.st), after: f(y => y > b.st) };
+  });
+  dataTable($('#st-table'), [
+    { key: 'name', label: 'Groupe', val: r => r.b.name, html: r => `<span class="text-white font-medium">${esc(r.b.name)}</span>` },
+    { key: 'country', label: 'Pays', val: r => r.b.country },
+    { key: 'st', label: 'ST', num: true, val: r => r.b.st },
+    { key: 'before', label: 'Avant', num: true, val: r => r.before },
+    { key: 'during', label: 'Pendant', num: true, val: r => r.during },
+    { key: 'after', label: 'Après', num: true, val: r => r.after },
+    { key: 'total', label: 'Total', num: true, val: r => r.b.total }
+  ], rows, sState, r => `data-act="band" data-id="${r.b.id}"`);
+}
+
+/* ---------- Tiroir de détails ---------- */
+const dlg = $('#drawer');
+const barList = (items, max) => items.map(i => `<div class="bl"><span class="truncate ${i.act ? 'lnk' : ''}" ${i.act ? `data-act="${i.act}" data-id="${esc(i.id)}"` : ''} title="${esc(i.label)}">${esc(i.label)}</span><span class="t"><i style="width:${Math.max(3, 100 * i.value / max)}%"></i></span><b class="text-white tabular-nums">${i.value}</b></div>`).join('');
+const kpiMini = a => `<div class="grid grid-cols-2 gap-2 mb-4">${a.map(([l, v]) => `<div class="card p-3"><span class="text-[.68rem] uppercase tracking-wider text-zinc-500 font-semibold">${esc(l)}</span><b class="block text-xl text-white mt-0.5">${esc(v)}</b></div>`).join('')}</div>`;
+const bandLink = (b, extra = '') => `<span class="lnk text-white" data-act="band" data-id="${b.id}">${esc(b.name)}</span>${extra}`;
+const h4 = t => `<h4 class="text-xs uppercase tracking-widest text-zinc-500 font-semibold mt-5 mb-2">${esc(t)}</h4>`;
+
+function openDrawer(kind, id) {
+  let title = '', kicker = '', html = '';
+  if (kind === 'band') {
+    const b = D.bandById(+id);
+    kicker = 'Groupe'; title = b.name;
+    const venues = [...b.venues.entries()].sort((a, c) => c[1] - a[1]).map(([k, n]) => ({ label: vName(k), value: n, act: 'venue', id: k }));
+    html = `<p class="mb-4 flex flex-wrap gap-1.5"><span class="chip lnk" data-act="country" data-id="${esc(b.country)}">${esc(b.country)}</span>${b.st ? `<span class="chip t">South Troopers ${b.st}</span>` : ''}</p>` +
+      kpiMini([['Concerts', fmt(b.total)], ['Éditions', fmt(b.editions)], ['Série max', `${b.streak} de suite`], ['Première / dernière', b.first ? `${b.first} / ${b.last}` : '—']]) +
+      h4('Édition par édition') + `<div class="space-y-1.5">${D.years.filter(y => b.plays[y] || b.st === y).map(y => { const p = b.plays[y]; return `<div class="flex gap-3 text-sm"><span class="lnk w-12 flex-none text-ember font-semibold" data-act="year" data-id="${y}">${y}</span><span class="text-zinc-300">${p ? (p.n > 1 ? `<b>${p.n}×</b> ` : '') + (p.venues.length ? uniq(p.venues).map(k => esc(vName(k))).join(' · ') : 'Salle non renseignée') : ''}${b.st === y ? ' <span class="chip t">South Troopers</span>' : ''}</span></div>`; }).join('')}</div>` +
+      (venues.length ? h4('Salles') + barList(venues, venues[0].value) : '');
+  } else if (kind === 'year' || kind === 'stYear') {
+    const y = +id;
+    if (kind === 'stYear') {
+      const list = stBands().filter(b => b.st === y).sort((a, c) => c.total - a.total);
+      kicker = 'South Troopers Festival'; title = String(y);
+      html = kpiMini([['Groupes', fmt(list.length)], ['Concerts cumulés', fmt(sum(list.map(b => b.total)))]]) + `<ul class="space-y-1.5">${list.map(b => `<li class="flex justify-between gap-3 text-sm"><span>${bandLink(b)} <span class="text-zinc-500">· ${esc(b.country)}</span></span><b class="text-white">${b.total}</b></li>`).join('')}</ul>`;
+    } else {
+      const s = D.yearStats.find(s => s.year === y);
+      kicker = y > THIS_YEAR ? 'Édition à venir' : 'Édition'; title = String(y);
+      const played = D.bands.filter(b => b.plays[y]);
+      const byV = new Map();
+      played.forEach(b => (b.plays[y].venues.length ? b.plays[y].venues : ['']).forEach(k => { if (!byV.has(k)) byV.set(k, []); byV.get(k).push(b); }));
+      html = kpiMini([['Concerts', fmt(s.concerts)], ['Groupes', fmt(s.bands)], ['Nouveaux', `${s.news} (${pct(s.news, s.bands)})`], ['Salles', fmt(s.venues)]]) +
+        [...byV.entries()].sort((a, c) => c[1].length - a[1].length).map(([k, list]) => h4(`${vName(k)} · ${list.length}`) + `<p class="text-sm text-zinc-300 leading-relaxed">${list.sort((a, c) => a.name.localeCompare(c.name, 'fr')).map(b => bandLink(b, b.plays[y].n > 1 ? ` <span class="text-ember">×${b.plays[y].n}</span>` : '') + (b.years[0] === y ? ' <span class="chip f !py-0 !text-[.65rem]">new</span>' : '')).join(' · ')}</p>`).join('');
+    }
+  } else if (kind === 'venue') {
+    const v = D.vByKey.get(id);
+    kicker = 'Salle'; title = v.short;
+    const ys = D.years.filter(y => v.perYear[y]);
+    const maxY = Math.max(...ys.map(y => v.perYear[y]));
+    const bs = [...v.byBand.entries()].sort((a, c) => c[1] - a[1] || D.bandById(a[0]).name.localeCompare(D.bandById(c[0]).name, 'fr'));
+    html = `<p class="text-zinc-400 text-sm mb-4">${esc(v.city)}</p>` + kpiMini([['Concerts', fmt(v.concerts)], ['Groupes', fmt(v.bands.size)], ['Années actives', fmt(ys.length)], ['Période', `${ys[0]}–${ys[ys.length - 1]}`]]) +
+      h4('Concerts par année') + barList(ys.map(y => ({ label: String(y), value: v.perYear[y], act: 'vy', id: `${v.key}|${y}` })), maxY) +
+      h4('Groupes les plus programmés') + barList(bs.slice(0, 12).map(([i, n]) => ({ label: D.bandById(i).name, value: n, act: 'band', id: String(i) })), bs[0][1]);
+  } else if (kind === 'vy') {
+    const [k, y] = id.split('|'); const v = D.vByKey.get(k);
+    const list = D.bands.filter(b => b.plays[y]?.venues.includes(k)).sort((a, c) => a.name.localeCompare(c.name, 'fr'));
+    kicker = `${y} · Salle`; title = v.short;
+    html = `<p class="text-zinc-400 text-sm mb-3">${esc(v.city)} · ${plural(list.length, 'groupe', 'groupes')}</p><ul class="space-y-1.5 text-sm">${list.map(b => `<li>${bandLink(b)} <span class="text-zinc-500">· ${esc(b.country)}</span></li>`).join('')}</ul><p class="mt-4"><span class="lnk text-sm" data-act="venue" data-id="${esc(k)}">Voir la salle →</span> · <span class="lnk text-sm" data-act="year" data-id="${y}">Voir ${y} →</span></p>`;
+  } else if (kind === 'country') {
+    const c = D.countries.find(c => c.name === id);
+    kicker = 'Nationalité'; title = c.name;
+    const vs = new Map(); c.bands.forEach(b => b.venues.forEach((n, k) => vs.set(k, (vs.get(k) || 0) + n)));
+    const vl = [...vs.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ label: vName(k), value: n, act: 'venue', id: k }));
+    const bl = [...c.bands].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'fr'));
+    html = kpiMini([['Groupes', fmt(c.groupes)], ['Part des groupes', pct(c.groupes, D.bands.length)], ['Concerts', fmt(c.concerts)], ['Moy. / groupe', fmt1(c.concerts / c.groupes)]]) +
+      (vl.length ? h4('Salles') + barList(vl, vl[0].value) : '') +
+      h4('Groupes') + `<ul class="space-y-1.5 text-sm">${bl.map(b => `<li class="flex justify-between gap-3"><span>${bandLink(b)}${b.st ? ` <span class="badge-st">ST ${b.st}</span>` : ''}</span><b class="text-white">${b.total}</b></li>`).join('')}</ul>`;
+  }
+  $('#dr-kicker').textContent = kicker; $('#dr-title').textContent = title; $('#dr-body').innerHTML = html;
+  $('#dr-body').scrollTop = 0;
+  if (!dlg.open) dlg.showModal();
+}
+
+/* ---------- Onglets & navigation ---------- */
+const TABS = [['accueil', 'Accueil', null], ['groupes', 'Groupes', renderGroupes], ['annees', 'Années', renderAnnees], ['salles', 'Salles', renderSalles], ['pays', 'Nationalités', renderPays], ['st', 'South Troopers', renderST]];
+let rendered = new Set(), current = 'accueil';
+
+function buildTabs() {
+  $('#tabs').innerHTML = TABS.map(([id, l]) => `<button type="button" role="tab" class="tab" id="t-${id}" data-act="tab" data-id="${id}" aria-controls="tab-${id}" aria-selected="false">${l}</button>`).join('');
+}
+function showTab(id, push = true) {
+  if (!TABS.some(t => t[0] === id)) id = 'accueil';
+  current = id;
+  TABS.forEach(([t]) => { $('#tab-' + t).hidden = t !== id; $('#t-' + t).setAttribute('aria-selected', String(t === id)); });
+  const t = TABS.find(t => t[0] === id);
+  if (D && t[2] && !rendered.has(id)) { t[2](); rendered.add(id); }
+  if (push && location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
+  $('#t-' + id).scrollIntoView({ block: 'nearest', inline: 'center' });
+  Object.values(charts).forEach(c => c.resize());
+}
+
+/* ---------- Chargement des données ---------- */
+function banner(html, kind = 'warn') {
+  const el = $('#banner');
+  el.hidden = !html;
+  el.innerHTML = html ? `<div class="rounded-xl border px-4 py-3 text-sm ${kind === 'err' ? 'border-red-500/40 bg-red-500/10 text-red-200' : 'border-ember/40 bg-ember/10 text-amber-100'}">${html}</div>` : '';
+}
+
+function ingest(text, source) {
+  const res = Papa.parse(text, { skipEmptyLines: 'greedy' });
+  D = build(res.data);
+  rendered = new Set();
+  Object.values(charts).forEach(c => c.destroy());
+  setLede(); renderKpis(); initWallControls(); renderWall(); renderCards();
+  $('#foot-src').innerHTML = `Données : <a class="lnk" href="${esc(SHEET_URL)}" rel="noopener">Google Sheets</a> · ${source} · ${plural(D.bands.length, 'groupe', 'groupes')}. Site non officiel.`;
+  showTab(current, false);
+}
+
+async function load() {
+  banner('');
+  $('#lede').textContent = 'Chargement des données…';
+  try {
+    const r = await fetch(CSV_URL, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const text = await r.text();
+    ingest(text, 'chargées à ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
+    try { localStorage.setItem(LS_KEY, text); } catch (_) { /* quota */ }
+  } catch (err) {
+    let cached = null;
+    try { cached = localStorage.getItem(LS_KEY); } catch (_) { /* ignore */ }
+    if (cached) {
+      try { ingest(cached, 'copie locale (hors ligne)'); banner("Impossible de joindre Google Sheets : affichage de la dernière copie locale."); return; } catch (_) { /* fallthrough */ }
+    }
+    $('#lede').textContent = 'Données indisponibles.';
+    banner(`Impossible de charger le CSV (${esc(err.message)}). Réessayez ou chargez un fichier CSV local avec le bouton en bas de page.`, 'err');
+  }
+}
+
+/* ---------- Événements globaux ---------- */
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-act]');
+  if (t) {
+    const { act, id } = t.dataset;
+    if (act === 'tab') { if (dlg.open) dlg.close(); showTab(id); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    else if (D) openDrawer(act, id);
+    return;
+  }
+  const vy = e.target.closest('button.hc[data-vy]');
+  if (vy && D) openDrawer('vy', vy.dataset.vy);
+});
+dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+$('#dr-close').addEventListener('click', () => dlg.close());
+$('#btn-reload').addEventListener('click', load);
+$('#file').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { ingest(await f.text(), `fichier local « ${esc(f.name)} »`); banner(''); }
+  catch (err) { banner('Fichier illisible : ' + esc(err.message), 'err'); }
+  e.target.value = '';
+});
+['g-q', 'g-country', 'g-st'].forEach(id => $('#' + id).addEventListener(id === 'g-q' ? 'input' : 'change', () => D && drawGroupTable()));
+window.addEventListener('hashchange', () => showTab(location.hash.slice(1), false));
+
+/* ---------- Démarrage ---------- */
+chartDefaults();
+buildTabs();
+initWallEvents();
+initSallesEvents();
+current = location.hash.slice(1) || 'accueil';
+showTab(current, false);
+load();
+})();
+</script>
+</body>
+</html>
