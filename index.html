@@ -110,6 +110,9 @@ tailwind.config = {
     dialog.drawer { margin: auto 0 0; height: 88dvh; max-height: 88dvh; width: 100vw; border-left: 0; border-top: 1px solid #25252e; border-radius: 16px 16px 0 0; }
   }
   [hidden] { display: none !important; }
+  body:not([data-ready]) #site-nav, body:not([data-ready]) main > section[data-tab], body:not([data-ready]) #kpis, body:not([data-ready]) footer .btn { display: none; }
+  body[data-ready] #empty { display: none; }
+  #drop.over { border-color: var(--fire); background: #17171e; }
   .grid > * { min-width: 0; }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 </style>
@@ -120,12 +123,12 @@ tailwind.config = {
   <div class="max-w-6xl mx-auto px-4 pt-8 pb-8">
     <p class="text-xs uppercase tracking-[.25em] text-fire font-semibold">FHMC · South Troopers Festival</p>
     <h1 id="h1" class="font-display text-4xl sm:text-6xl mt-2 text-white leading-tight">FHMC : qui revient le plus&nbsp;?</h1>
-    <p id="lede" class="mt-3 text-zinc-400 max-w-3xl">Chargement des données…</p>
+    <p id="lede" class="mt-3 text-zinc-400 max-w-3xl">Chargez votre fichier CSV pour afficher les statistiques.</p>
     <div id="kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-7"></div>
   </div>
 </header>
 
-<nav class="sticky top-0 z-30 bg-bg/85 backdrop-blur border-b border-line" aria-label="Navigation principale">
+<nav id="site-nav" class="sticky top-0 z-30 bg-bg/85 backdrop-blur border-b border-line" aria-label="Navigation principale">
   <div class="max-w-6xl mx-auto px-2">
     <div id="tabs" role="tablist" class="flex overflow-x-auto scroll-thin"></div>
   </div>
@@ -134,6 +137,16 @@ tailwind.config = {
 <div id="banner" class="max-w-6xl mx-auto px-4 mt-4" hidden></div>
 
 <main class="max-w-6xl mx-auto px-4 py-8">
+
+  <section id="empty" class="max-w-xl mx-auto text-center">
+    <label id="drop" class="card block p-10 cursor-pointer border-dashed hover:border-fire/60 transition">
+      <span class="font-display text-3xl text-white block">Chargez votre fichier CSV</span>
+      <span class="block text-sm text-zinc-400 mt-2">Glissez-déposez le fichier ici, ou cliquez pour le choisir.</span>
+      <span class="inline-block mt-5 btn text-white">Choisir un fichier…</span>
+      <input type="file" accept=".csv,text/csv" class="hidden">
+    </label>
+    <p class="text-xs text-zinc-500 mt-4">Les données restent sur votre appareil : le fichier n'est ni envoyé ni publié.<br>Colonnes attendues : nom du groupe, South Troopers, pays, puis une colonne par année suivie de « Salles ».</p>
+  </section>
 
   <!-- ACCUEIL -->
   <section id="tab-accueil" data-tab>
@@ -249,10 +262,10 @@ tailwind.config = {
 
 <footer class="border-t border-line">
   <div class="max-w-6xl mx-auto px-4 py-8 text-sm text-zinc-500 flex flex-wrap gap-4 justify-between items-center">
-    <p id="foot-src">Données : Google Sheets.</p>
+    <p id="foot-src">Aucune donnée n'est publiée avec ce site.</p>
     <div class="flex gap-2 flex-wrap">
-      <button id="btn-reload" class="btn text-zinc-300" type="button">↻ Recharger les données</button>
-      <label class="btn text-zinc-300 cursor-pointer">Charger un CSV local<input id="file" type="file" accept=".csv,text/csv" class="hidden"></label>
+      <label class="btn text-zinc-300 cursor-pointer">Changer de fichier CSV<input type="file" accept=".csv,text/csv" class="hidden"></label>
+      <button id="btn-forget" class="btn text-zinc-300" type="button">Effacer les données de cet appareil</button>
     </div>
   </div>
 </footer>
@@ -269,8 +282,6 @@ tailwind.config = {
 (() => {
 'use strict';
 
-const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRrZh4X8dRJ5RdyZ-hSKrJA8YWvrJTlUC0GVDpzmkiMC8bKslIKabJ4rQMa-gpDbGlvo3yPKCsqvEPV/pub?output=csv';
-const SHEET_URL = CSV_URL.replace('output=csv', 'output=xlsx');
 const LS_KEY = 'fhmc-csv-cache-v1';
 const THIS_YEAR = new Date().getFullYear();
 
@@ -790,29 +801,34 @@ function ingest(text, source) {
   D = build(res.data);
   rendered = new Set();
   Object.values(charts).forEach(c => c.destroy());
+  document.body.dataset.ready = '1';
   setLede(); renderKpis(); initWallControls(); renderWall(); renderCards();
-  $('#foot-src').innerHTML = `Données : <a class="lnk" href="${esc(SHEET_URL)}" rel="noopener">Google Sheets</a> · ${source} · ${plural(D.bands.length, 'groupe', 'groupes')}. Site non officiel.`;
+  $('#foot-src').textContent = `${source} · ${plural(D.bands.length, 'groupe', 'groupes')} · données traitées uniquement dans votre navigateur. Site non officiel.`;
   showTab(current, false);
 }
 
-async function load() {
-  banner('');
-  $('#lede').textContent = 'Chargement des données…';
+async function loadFile(f) {
+  if (!f) return;
   try {
-    const r = await fetch(CSV_URL, { cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const text = await r.text();
-    ingest(text, 'chargées à ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
+    const text = await f.text();
+    ingest(text, `Fichier « ${f.name} »`);
+    banner('');
     try { localStorage.setItem(LS_KEY, text); } catch (_) { /* quota */ }
   } catch (err) {
-    let cached = null;
-    try { cached = localStorage.getItem(LS_KEY); } catch (_) { /* ignore */ }
-    if (cached) {
-      try { ingest(cached, 'copie locale (hors ligne)'); banner("Impossible de joindre Google Sheets : affichage de la dernière copie locale."); return; } catch (_) { /* fallthrough */ }
-    }
-    $('#lede').textContent = 'Données indisponibles.';
-    banner(`Impossible de charger le CSV (${esc(err.message)}). Réessayez ou chargez un fichier CSV local avec le bouton en bas de page.`, 'err');
+    banner('Fichier illisible : ' + esc(err.message), 'err');
   }
+}
+
+function load() {
+  let cached = null;
+  try { cached = localStorage.getItem(LS_KEY); } catch (_) { /* ignore */ }
+  if (!cached) return;
+  try { ingest(cached, 'Dernier fichier chargé sur cet appareil'); } catch (_) { /* cache invalide : écran de chargement */ }
+}
+
+function forget() {
+  try { localStorage.removeItem(LS_KEY); } catch (_) { /* ignore */ }
+  location.hash = ''; location.reload();
 }
 
 /* ---------- Événements globaux ---------- */
@@ -829,13 +845,12 @@ document.addEventListener('click', e => {
 });
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 $('#dr-close').addEventListener('click', () => dlg.close());
-$('#btn-reload').addEventListener('click', load);
-$('#file').addEventListener('change', async e => {
-  const f = e.target.files[0]; if (!f) return;
-  try { ingest(await f.text(), `fichier local « ${esc(f.name)} »`); banner(''); }
-  catch (err) { banner('Fichier illisible : ' + esc(err.message), 'err'); }
-  e.target.value = '';
-});
+$('#btn-forget').addEventListener('click', forget);
+$$('input[type=file]').forEach(inp => inp.addEventListener('change', async e => { await loadFile(e.target.files[0]); e.target.value = ''; }));
+const drop = $('#drop');
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => loadFile(e.dataTransfer.files[0]));
 ['g-q', 'g-country', 'g-st'].forEach(id => $('#' + id).addEventListener(id === 'g-q' ? 'input' : 'change', () => D && drawGroupTable()));
 window.addEventListener('hashchange', () => showTab(location.hash.slice(1), false));
 
